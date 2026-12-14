@@ -1,0 +1,865 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global Safety Net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null && request.auth.token.email_verified == true;
+    }
+
+    function isBootstrappedAdmin() {
+      return isSignedIn() && request.auth.token.email in ['necai2507@gmail.com', 'vishnumarisetty02@gmail.com'];
+    }
+
+    function hasActiveUserDoc() {
+      return isSignedIn() && exists(/databases/$(database)/documents/users/$(request.auth.uid));
+    }
+
+    function userDoc() {
+      return get(/databases/$(database)/documents/users/$(request.auth.uid)).data;
+    }
+
+    function isAdmin() {
+      return isBootstrappedAdmin() || (
+        hasActiveUserDoc() &&
+        userDoc().role == 'admin' &&
+        userDoc().active == true
+      );
+    }
+
+    function isStaff() {
+      return isAdmin() || (
+        hasActiveUserDoc() &&
+        userDoc().role in ['admin', 'staff'] &&
+        userDoc().active == true
+      );
+    }
+
+    function isStr(val, minLen, maxLen) {
+      return val is string && val.size() >= minLen && val.size() <= maxLen;
+    }
+
+    function isNum(val) {
+      return val is int || val is float;
+    }
+
+    function isNonNegNum(val) {
+      return isNum(val) && val >= 0;
+    }
+
+    function isValidBusiness(d) {
+      return d.keys().hasAll([
+          'businessName', 'country', 'state', 'stateCode', 'gstRegistrationType',
+          'currency', 'gstin', 'address', 'phone', 'email', 'logoDataUrl',
+          'bankName', 'bankAccountNumber', 'bankIfsc', 'bankBranch',
+          'signatureName', 'signatureDataUrl', 'financialYear', 'invoicePrefix',
+          'nextInvoiceNumber', 'nextPurchaseNumber', 'nextCreditNoteNumber',
+          'nextDebitNoteNumber', 'allowNegativeStockException', 'updatedBy',
+          'createdAt', 'updatedAt'
+        ]) &&
+        d.keys().hasOnly([
+          'businessName', 'country', 'state', 'stateCode', 'gstRegistrationType',
+          'currency', 'gstin', 'address', 'phone', 'email', 'logoDataUrl',
+          'bankName', 'bankAccountNumber', 'bankIfsc', 'bankBranch',
+          'signatureName', 'signatureDataUrl', 'financialYear', 'invoicePrefix',
+          'nextInvoiceNumber', 'nextPurchaseNumber', 'nextCreditNoteNumber',
+          'nextDebitNoteNumber', 'allowNegativeStockException', 'updatedBy',
+          'createdAt', 'updatedAt'
+        ]) &&
+        isStr(d.businessName, 1, 160) &&
+        isStr(d.country, 2, 80) &&
+        isStr(d.state, 2, 80) &&
+        isStr(d.stateCode, 2, 2) &&
+        isStr(d.gstRegistrationType, 2, 80) &&
+        isStr(d.currency, 1, 10) &&
+        isStr(d.gstin, 0, 15) &&
+        isStr(d.address, 0, 400) &&
+        isStr(d.phone, 0, 30) &&
+        isStr(d.email, 0, 160) &&
+        isStr(d.logoDataUrl, 0, 200000) &&
+        isStr(d.bankName, 0, 120) &&
+        isStr(d.bankAccountNumber, 0, 50) &&
+        isStr(d.bankIfsc, 0, 20) &&
+        isStr(d.bankBranch, 0, 120) &&
+        isStr(d.signatureName, 0, 120) &&
+        isStr(d.signatureDataUrl, 0, 200000) &&
+        isStr(d.financialYear, 4, 20) &&
+        isStr(d.invoicePrefix, 1, 20) &&
+        isNonNegNum(d.nextInvoiceNumber) &&
+        isNonNegNum(d.nextPurchaseNumber) &&
+        isNonNegNum(d.nextCreditNoteNumber) &&
+        isNonNegNum(d.nextDebitNoteNumber) &&
+        d.allowNegativeStockException is bool &&
+        isStr(d.updatedBy, 1, 128) &&
+        d.createdAt is timestamp &&
+        d.updatedAt is timestamp;
+    }
+
+    function isValidUser(d) {
+      return d.keys().hasAll(['uid', 'email', 'displayName', 'role', 'roleId', 'active', 'createdAt', 'updatedAt']) &&
+        d.keys().hasOnly(['uid', 'email', 'displayName', 'role', 'roleId', 'active', 'createdAt', 'updatedAt']) &&
+        isStr(d.uid, 1, 128) &&
+        isStr(d.email, 3, 160) &&
+        isStr(d.displayName, 1, 120) &&
+        d.role in ['admin', 'staff'] &&
+        isStr(d.roleId, 1, 64) &&
+        d.active is bool &&
+        d.createdAt is timestamp &&
+        d.updatedAt is timestamp;
+    }
+
+    function isValidRole(d) {
+      return d.keys().hasAll(['name', 'code', 'description', 'permissions', 'createdAt', 'updatedAt']) &&
+        d.keys().hasOnly(['name', 'code', 'description', 'permissions', 'createdAt', 'updatedAt']) &&
+        isStr(d.name, 2, 60) &&
+        d.code in ['admin', 'staff'] &&
+        isStr(d.description, 0, 250) &&
+        d.permissions is list &&
+        d.permissions.size() <= 25 &&
+        (d.permissions.size() == 0 || d.permissions[0] is string) &&
+        d.createdAt is timestamp &&
+        d.updatedAt is timestamp;
+    }
+
+    function isValidCategory(d) {
+      return d.keys().hasAll(['name', 'description', 'active', 'createdBy', 'createdAt', 'updatedAt']) &&
+        d.keys().hasOnly(['name', 'description', 'active', 'createdBy', 'createdAt', 'updatedAt']) &&
+        isStr(d.name, 1, 100) &&
+        isStr(d.description, 0, 300) &&
+        d.active is bool &&
+        isStr(d.createdBy, 1, 128) &&
+        d.createdAt is timestamp &&
+        d.updatedAt is timestamp;
+    }
+
+    function isValidProduct(d) {
+      return d.keys().hasAll([
+          'productCode', 'name', 'categoryId', 'categoryName', 'barcode', 'hsnCode',
+          'unit', 'purchasePrice', 'sellingPrice', 'gstRate', 'taxInclusive',
+          'openingStock', 'purchasedQty', 'soldQty', 'salesReturnedQty',
+          'purchaseReturnedQty', 'adjustedQty', 'currentStock', 'minStockLevel',
+          'active', 'createdBy', 'createdAt', 'updatedAt'
+        ]) &&
+        d.keys().hasOnly([
+          'productCode', 'name', 'categoryId', 'categoryName', 'barcode', 'hsnCode',
+          'unit', 'purchasePrice', 'sellingPrice', 'gstRate', 'taxInclusive',
+          'openingStock', 'purchasedQty', 'soldQty', 'salesReturnedQty',
+          'purchaseReturnedQty', 'adjustedQty', 'currentStock', 'minStockLevel',
+          'active', 'createdBy', 'createdAt', 'updatedAt'
+        ]) &&
+        isStr(d.productCode, 1, 64) &&
+        isStr(d.name, 1, 180) &&
+        isStr(d.categoryId, 0, 128) &&
+        isStr(d.categoryName, 0, 100) &&
+        isStr(d.barcode, 0, 64) &&
+        isStr(d.hsnCode, 2, 16) &&
+        isStr(d.unit, 1, 30) &&
+        isNonNegNum(d.purchasePrice) &&
+        isNonNegNum(d.sellingPrice) &&
+        isNonNegNum(d.gstRate) &&
+        d.taxInclusive is bool &&
+        isNonNegNum(d.openingStock) &&
+        isNonNegNum(d.purchasedQty) &&
+        isNonNegNum(d.soldQty) &&
+        isNonNegNum(d.salesReturnedQty) &&
+        isNonNegNum(d.purchaseReturnedQty) &&
+        isNum(d.adjustedQty) &&
+        isNum(d.currentStock) &&
+        isNonNegNum(d.minStockLevel) &&
+        d.active is bool &&
+        isStr(d.createdBy, 1, 128) &&
+        d.createdAt is timestamp &&
+        d.updatedAt is timestamp;
+    }
+
+    function isValidCustomer(d) {
+      return d.keys().hasAll([
+          'name', 'phone', 'address', 'gstin', 'state', 'stateCode',
+          'registrationType', 'totalPurchases', 'pendingBalance', 'active',
+          'createdBy', 'createdAt', 'updatedAt'
+        ]) &&
+        d.keys().hasOnly([
+          'name', 'phone', 'address', 'gstin', 'state', 'stateCode',
+          'registrationType', 'totalPurchases', 'pendingBalance', 'active',
+          'createdBy', 'createdAt', 'updatedAt'
+        ]) &&
+        isStr(d.name, 1, 160) &&
+        isStr(d.phone, 0, 30) &&
+        isStr(d.address, 0, 400) &&
+        isStr(d.gstin, 0, 15) &&
+        isStr(d.state, 2, 80) &&
+        isStr(d.stateCode, 2, 2) &&
+        d.registrationType in ['registered', 'unregistered'] &&
+        isNonNegNum(d.totalPurchases) &&
+        isNonNegNum(d.pendingBalance) &&
+        d.active is bool &&
+        isStr(d.createdBy, 1, 128) &&
+        d.createdAt is timestamp &&
+        d.updatedAt is timestamp;
+    }
+
+    function isValidSupplier(d) {
+      return d.keys().hasAll([
+          'name', 'phone', 'address', 'gstin', 'state', 'stateCode',
+          'totalSupplied', 'outstandingBalance', 'active',
+          'createdBy', 'createdAt', 'updatedAt'
+        ]) &&
+        d.keys().hasOnly([
+          'name', 'phone', 'address', 'gstin', 'state', 'stateCode',
+          'totalSupplied', 'outstandingBalance', 'active',
+          'createdBy', 'createdAt', 'updatedAt'
+        ]) &&
+        isStr(d.name, 1, 160) &&
+        isStr(d.phone, 0, 30) &&
+        isStr(d.address, 0, 400) &&
+        isStr(d.gstin, 0, 15) &&
+        isStr(d.state, 2, 80) &&
+        isStr(d.stateCode, 2, 2) &&
+        isNonNegNum(d.totalSupplied) &&
+        isNonNegNum(d.outstandingBalance) &&
+        d.active is bool &&
+        isStr(d.createdBy, 1, 128) &&
+        d.createdAt is timestamp &&
+        d.updatedAt is timestamp;
+    }
+
+    function isValidPurchase(d) {
+      return d.keys().hasAll([
+          'purchaseNumber', 'supplierId', 'supplierName', 'supplierGstin',
+          'supplierStateCode', 'supplierInvoiceNumber', 'purchaseDate', 'supplyType',
+          'subtotal', 'discountTotal', 'taxableValue', 'cgstTotal', 'sgstTotal',
+          'igstTotal', 'roundOff', 'grandTotal', 'paidAmount', 'balanceAmount',
+          'paymentStatus', 'status', 'notes', 'itemCount', 'createdBy', 'createdAt', 'updatedAt'
+        ]) &&
+        d.keys().hasOnly([
+          'purchaseNumber', 'supplierId', 'supplierName', 'supplierGstin',
+          'supplierStateCode', 'supplierInvoiceNumber', 'purchaseDate', 'supplyType',
+          'subtotal', 'discountTotal', 'taxableValue', 'cgstTotal', 'sgstTotal',
+          'igstTotal', 'roundOff', 'grandTotal', 'paidAmount', 'balanceAmount',
+          'paymentStatus', 'status', 'notes', 'itemCount', 'createdBy', 'createdAt', 'updatedAt'
+        ]) &&
+        isStr(d.purchaseNumber, 1, 64) &&
+        isStr(d.supplierId, 1, 128) &&
+        isStr(d.supplierName, 1, 160) &&
+        isStr(d.supplierGstin, 0, 15) &&
+        isStr(d.supplierStateCode, 2, 2) &&
+        isStr(d.supplierInvoiceNumber, 1, 80) &&
+        isStr(d.purchaseDate, 8, 20) &&
+        d.supplyType in ['intra', 'inter'] &&
+        isNonNegNum(d.subtotal) &&
+        isNonNegNum(d.discountTotal) &&
+        isNonNegNum(d.taxableValue) &&
+        isNonNegNum(d.cgstTotal) &&
+        isNonNegNum(d.sgstTotal) &&
+        isNonNegNum(d.igstTotal) &&
+        isNum(d.roundOff) &&
+        isNonNegNum(d.grandTotal) &&
+        isNonNegNum(d.paidAmount) &&
+        isNonNegNum(d.balanceAmount) &&
+        d.paymentStatus in ['paid', 'partial', 'unpaid'] &&
+        d.status in ['active', 'cancelled'] &&
+        isStr(d.notes, 0, 400) &&
+        isNonNegNum(d.itemCount) &&
+        isStr(d.createdBy, 1, 128) &&
+        d.createdAt is timestamp &&
+        d.updatedAt is timestamp;
+    }
+
+    function isValidPurchaseItem(d) {
+      return d.keys().hasAll([
+          'purchaseId', 'purchaseDate', 'productId', 'productName', 'hsnCode',
+          'unit', 'quantity', 'rate', 'discount', 'taxableValue', 'gstRate',
+          'cgstAmount', 'sgstAmount', 'igstAmount', 'lineTotal', 'createdBy', 'createdAt'
+        ]) &&
+        d.keys().hasOnly([
+          'purchaseId', 'purchaseDate', 'productId', 'productName', 'hsnCode',
+          'unit', 'quantity', 'rate', 'discount', 'taxableValue', 'gstRate',
+          'cgstAmount', 'sgstAmount', 'igstAmount', 'lineTotal', 'createdBy', 'createdAt'
+        ]) &&
+        isStr(d.purchaseId, 1, 128) &&
+        isStr(d.purchaseDate, 8, 20) &&
+        isStr(d.productId, 1, 128) &&
+        isStr(d.productName, 1, 180) &&
+        isStr(d.hsnCode, 2, 16) &&
+        isStr(d.unit, 1, 30) &&
+        isNonNegNum(d.quantity) &&
+        isNonNegNum(d.rate) &&
+        isNonNegNum(d.discount) &&
+        isNonNegNum(d.taxableValue) &&
+        isNonNegNum(d.gstRate) &&
+        isNonNegNum(d.cgstAmount) &&
+        isNonNegNum(d.sgstAmount) &&
+        isNonNegNum(d.igstAmount) &&
+        isNonNegNum(d.lineTotal) &&
+        isStr(d.createdBy, 1, 128) &&
+        d.createdAt is timestamp;
+    }
+
+    function isValidSale(d) {
+      return d.keys().hasAll([
+          'invoiceNumber', 'invoiceDate', 'customerId', 'customerName', 'customerPhone',
+          'customerAddress', 'customerGstin', 'placeOfSupply', 'placeOfSupplyCode',
+          'supplyType', 'subtotal', 'discountTotal', 'taxableValue', 'cgstTotal',
+          'sgstTotal', 'igstTotal', 'roundOff', 'grandTotal', 'cogsTotal',
+          'amountInWords', 'paymentMethod', 'paidAmount', 'balanceAmount',
+          'paymentStatus', 'status', 'cancelReason', 'stockExceptionApproved',
+          'itemCount', 'createdBy', 'createdAt', 'updatedAt'
+        ]) &&
+        d.keys().hasOnly([
+          'invoiceNumber', 'invoiceDate', 'customerId', 'customerName', 'customerPhone',
+          'customerAddress', 'customerGstin', 'placeOfSupply', 'placeOfSupplyCode',
+          'supplyType', 'subtotal', 'discountTotal', 'taxableValue', 'cgstTotal',
+          'sgstTotal', 'igstTotal', 'roundOff', 'grandTotal', 'cogsTotal',
+          'amountInWords', 'paymentMethod', 'paidAmount', 'balanceAmount',
+          'paymentStatus', 'status', 'cancelReason', 'stockExceptionApproved',
+          'itemCount', 'createdBy', 'createdAt', 'updatedAt'
+        ]) &&
+        isStr(d.invoiceNumber, 1, 64) &&
+        isStr(d.invoiceDate, 8, 20) &&
+        isStr(d.customerId, 0, 128) &&
+        isStr(d.customerName, 1, 160) &&
+        isStr(d.customerPhone, 0, 30) &&
+        isStr(d.customerAddress, 0, 400) &&
+        isStr(d.customerGstin, 0, 15) &&
+        isStr(d.placeOfSupply, 2, 80) &&
+        isStr(d.placeOfSupplyCode, 2, 2) &&
+        d.supplyType in ['intra', 'inter'] &&
+        isNonNegNum(d.subtotal) &&
+        isNonNegNum(d.discountTotal) &&
+        isNonNegNum(d.taxableValue) &&
+        isNonNegNum(d.cgstTotal) &&
+        isNonNegNum(d.sgstTotal) &&
+        isNonNegNum(d.igstTotal) &&
+        isNum(d.roundOff) &&
+        isNonNegNum(d.grandTotal) &&
+        isNonNegNum(d.cogsTotal) &&
+        isStr(d.amountInWords, 1, 300) &&
+        d.paymentMethod in ['cash', 'upi', 'card', 'credit', 'split'] &&
+        isNonNegNum(d.paidAmount) &&
+        isNonNegNum(d.balanceAmount) &&
+        d.paymentStatus in ['paid', 'partial', 'unpaid'] &&
+        d.status in ['active', 'cancelled'] &&
+        isStr(d.cancelReason, 0, 300) &&
+        d.stockExceptionApproved is bool &&
+        isNonNegNum(d.itemCount) &&
+        isStr(d.createdBy, 1, 128) &&
+        d.createdAt is timestamp &&
+        d.updatedAt is timestamp;
+    }
+
+    function isValidSaleItem(d) {
+      return d.keys().hasAll([
+          'saleId', 'invoiceNumber', 'invoiceDate', 'productId', 'productName',
+          'hsnCode', 'unit', 'quantity', 'rate', 'purchaseCost', 'discount',
+          'taxInclusive', 'taxableValue', 'gstRate', 'cgstAmount', 'sgstAmount',
+          'igstAmount', 'lineTotal', 'createdBy', 'createdAt'
+        ]) &&
+        d.keys().hasOnly([
+          'saleId', 'invoiceNumber', 'invoiceDate', 'productId', 'productName',
+          'hsnCode', 'unit', 'quantity', 'rate', 'purchaseCost', 'discount',
+          'taxInclusive', 'taxableValue', 'gstRate', 'cgstAmount', 'sgstAmount',
+          'igstAmount', 'lineTotal', 'createdBy', 'createdAt'
+        ]) &&
+        isStr(d.saleId, 1, 128) &&
+        isStr(d.invoiceNumber, 1, 64) &&
+        isStr(d.invoiceDate, 8, 20) &&
+        isStr(d.productId, 1, 128) &&
+        isStr(d.productName, 1, 180) &&
+        isStr(d.hsnCode, 2, 16) &&
+        isStr(d.unit, 1, 30) &&
+        isNonNegNum(d.quantity) &&
+        isNonNegNum(d.rate) &&
+        isNonNegNum(d.purchaseCost) &&
+        isNonNegNum(d.discount) &&
+        d.taxInclusive is bool &&
+        isNonNegNum(d.taxableValue) &&
+        isNonNegNum(d.gstRate) &&
+        isNonNegNum(d.cgstAmount) &&
+        isNonNegNum(d.sgstAmount) &&
+        isNonNegNum(d.igstAmount) &&
+        isNonNegNum(d.lineTotal) &&
+        isStr(d.createdBy, 1, 128) &&
+        d.createdAt is timestamp;
+    }
+
+    function isValidStockMovement(d) {
+      return d.keys().hasAll([
+          'productId', 'productName', 'productCode', 'movementType', 'quantityDelta',
+          'previousStock', 'newStock', 'referenceType', 'referenceId',
+          'referenceNumber', 'reason', 'movementDate', 'createdBy', 'createdAt'
+        ]) &&
+        d.keys().hasOnly([
+          'productId', 'productName', 'productCode', 'movementType', 'quantityDelta',
+          'previousStock', 'newStock', 'referenceType', 'referenceId',
+          'referenceNumber', 'reason', 'movementDate', 'createdBy', 'createdAt'
+        ]) &&
+        isStr(d.productId, 1, 128) &&
+        isStr(d.productName, 1, 180) &&
+        isStr(d.productCode, 1, 64) &&
+        d.movementType in ['opening', 'purchase', 'sale', 'sales_return', 'purchase_return', 'adjustment', 'verification', 'cancellation_restore'] &&
+        isNum(d.quantityDelta) &&
+        isNum(d.previousStock) &&
+        isNum(d.newStock) &&
+        isStr(d.referenceType, 1, 40) &&
+        isStr(d.referenceId, 0, 128) &&
+        isStr(d.referenceNumber, 0, 80) &&
+        isStr(d.reason, 0, 300) &&
+        isStr(d.movementDate, 8, 20) &&
+        isStr(d.createdBy, 1, 128) &&
+        d.createdAt is timestamp;
+    }
+
+    function isValidPayment(d) {
+      return d.keys().hasAll([
+          'partyType', 'partyId', 'partyName', 'referenceType', 'referenceId',
+          'referenceNumber', 'amount', 'paymentMethod', 'paymentDate', 'notes',
+          'createdBy', 'createdAt'
+        ]) &&
+        d.keys().hasOnly([
+          'partyType', 'partyId', 'partyName', 'referenceType', 'referenceId',
+          'referenceNumber', 'amount', 'paymentMethod', 'paymentDate', 'notes',
+          'createdBy', 'createdAt'
+        ]) &&
+        d.partyType in ['customer', 'supplier'] &&
+        isStr(d.partyId, 0, 128) &&
+        isStr(d.partyName, 1, 160) &&
+        d.referenceType in ['sale', 'purchase', 'account'] &&
+        isStr(d.referenceId, 0, 128) &&
+        isStr(d.referenceNumber, 0, 80) &&
+        isNonNegNum(d.amount) &&
+        d.paymentMethod in ['cash', 'upi', 'card', 'bank_transfer'] &&
+        isStr(d.paymentDate, 8, 20) &&
+        isStr(d.notes, 0, 300) &&
+        isStr(d.createdBy, 1, 128) &&
+        d.createdAt is timestamp;
+    }
+
+    function isValidReturn(d) {
+      return d.keys().hasAll([
+          'returnType', 'returnNumber', 'referenceId', 'referenceNumber', 'partyId',
+          'partyName', 'productId', 'productName', 'quantity', 'taxableValue',
+          'gstAmount', 'totalAmount', 'reason', 'returnDate', 'createdBy', 'createdAt'
+        ]) &&
+        d.keys().hasOnly([
+          'returnType', 'returnNumber', 'referenceId', 'referenceNumber', 'partyId',
+          'partyName', 'productId', 'productName', 'quantity', 'taxableValue',
+          'gstAmount', 'totalAmount', 'reason', 'returnDate', 'createdBy', 'createdAt'
+        ]) &&
+        d.returnType in ['sales_return', 'purchase_return'] &&
+        isStr(d.returnNumber, 1, 64) &&
+        isStr(d.referenceId, 1, 128) &&
+        isStr(d.referenceNumber, 1, 64) &&
+        isStr(d.partyId, 0, 128) &&
+        isStr(d.partyName, 1, 160) &&
+        isStr(d.productId, 1, 128) &&
+        isStr(d.productName, 1, 180) &&
+        isNonNegNum(d.quantity) &&
+        isNonNegNum(d.taxableValue) &&
+        isNonNegNum(d.gstAmount) &&
+        isNonNegNum(d.totalAmount) &&
+        isStr(d.reason, 1, 300) &&
+        isStr(d.returnDate, 8, 20) &&
+        isStr(d.createdBy, 1, 128) &&
+        d.createdAt is timestamp;
+    }
+
+    function isValidExpense(d) {
+      return d.keys().hasAll([
+          'title', 'category', 'amount', 'gstAmount', 'paymentMethod',
+          'expenseDate', 'vendorName', 'notes', 'createdBy', 'createdAt', 'updatedAt'
+        ]) &&
+        d.keys().hasOnly([
+          'title', 'category', 'amount', 'gstAmount', 'paymentMethod',
+          'expenseDate', 'vendorName', 'notes', 'createdBy', 'createdAt', 'updatedAt'
+        ]) &&
+        isStr(d.title, 1, 160) &&
+        isStr(d.category, 1, 80) &&
+        isNonNegNum(d.amount) &&
+        isNonNegNum(d.gstAmount) &&
+        d.paymentMethod in ['cash', 'upi', 'card', 'bank_transfer'] &&
+        isStr(d.expenseDate, 8, 20) &&
+        isStr(d.vendorName, 0, 160) &&
+        isStr(d.notes, 0, 300) &&
+        isStr(d.createdBy, 1, 128) &&
+        d.createdAt is timestamp &&
+        d.updatedAt is timestamp;
+    }
+
+    function isValidCreditNote(d) {
+      return d.keys().hasAll([
+          'noteNumber', 'saleId', 'invoiceNumber', 'customerId', 'customerName',
+          'supplyType', 'taxableValue', 'cgstTotal', 'sgstTotal', 'igstTotal',
+          'totalAmount', 'reason', 'noteDate', 'createdBy', 'createdAt'
+        ]) &&
+        d.keys().hasOnly([
+          'noteNumber', 'saleId', 'invoiceNumber', 'customerId', 'customerName',
+          'supplyType', 'taxableValue', 'cgstTotal', 'sgstTotal', 'igstTotal',
+          'totalAmount', 'reason', 'noteDate', 'createdBy', 'createdAt'
+        ]) &&
+        isStr(d.noteNumber, 1, 64) &&
+        isStr(d.saleId, 1, 128) &&
+        isStr(d.invoiceNumber, 1, 64) &&
+        isStr(d.customerId, 0, 128) &&
+        isStr(d.customerName, 1, 160) &&
+        d.supplyType in ['intra', 'inter'] &&
+        isNonNegNum(d.taxableValue) &&
+        isNonNegNum(d.cgstTotal) &&
+        isNonNegNum(d.sgstTotal) &&
+        isNonNegNum(d.igstTotal) &&
+        isNonNegNum(d.totalAmount) &&
+        isStr(d.reason, 1, 300) &&
+        isStr(d.noteDate, 8, 20) &&
+        isStr(d.createdBy, 1, 128) &&
+        d.createdAt is timestamp;
+    }
+
+    function isValidDebitNote(d) {
+      return d.keys().hasAll([
+          'noteNumber', 'purchaseId', 'supplierInvoiceNumber', 'supplierId', 'supplierName',
+          'supplyType', 'taxableValue', 'cgstTotal', 'sgstTotal', 'igstTotal',
+          'totalAmount', 'reason', 'noteDate', 'createdBy', 'createdAt'
+        ]) &&
+        d.keys().hasOnly([
+          'noteNumber', 'purchaseId', 'supplierInvoiceNumber', 'supplierId', 'supplierName',
+          'supplyType', 'taxableValue', 'cgstTotal', 'sgstTotal', 'igstTotal',
+          'totalAmount', 'reason', 'noteDate', 'createdBy', 'createdAt'
+        ]) &&
+        isStr(d.noteNumber, 1, 64) &&
+        isStr(d.purchaseId, 1, 128) &&
+        isStr(d.supplierInvoiceNumber, 1, 80) &&
+        isStr(d.supplierId, 1, 128) &&
+        isStr(d.supplierName, 1, 160) &&
+        d.supplyType in ['intra', 'inter'] &&
+        isNonNegNum(d.taxableValue) &&
+        isNonNegNum(d.cgstTotal) &&
+        isNonNegNum(d.sgstTotal) &&
+        isNonNegNum(d.igstTotal) &&
+        isNonNegNum(d.totalAmount) &&
+        isStr(d.reason, 1, 300) &&
+        isStr(d.noteDate, 8, 20) &&
+        isStr(d.createdBy, 1, 128) &&
+        d.createdAt is timestamp;
+    }
+
+    function isValidAuditLog(d) {
+      return d.keys().hasAll(['actorUid', 'actorEmail', 'action', 'entityType', 'entityId', 'summary', 'createdAt']) &&
+        d.keys().hasOnly(['actorUid', 'actorEmail', 'action', 'entityType', 'entityId', 'summary', 'createdAt']) &&
+        isStr(d.actorUid, 1, 128) &&
+        isStr(d.actorEmail, 1, 160) &&
+        isStr(d.action, 1, 80) &&
+        isStr(d.entityType, 1, 60) &&
+        isStr(d.entityId, 0, 128) &&
+        isStr(d.summary, 1, 400) &&
+        d.createdAt is timestamp;
+    }
+
+    // Connection test healthcheck
+    match /test/connection {
+      allow get: if isSignedIn();
+    }
+
+    // 1. businesses
+    match /businesses/{businessId} {
+      allow get: if isValidId(businessId) && isStaff();
+      allow list: if isStaff();
+      allow create: if isValidId(businessId) && isAdmin() &&
+        isValidBusiness(incoming()) &&
+        incoming().updatedBy == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isValidId(businessId) && isStaff() &&
+        isValidBusiness(incoming()) &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().updatedBy == request.auth.uid && (
+          isAdmin() ||
+          incoming().diff(existing()).affectedKeys().hasOnly(['nextInvoiceNumber', 'nextCreditNoteNumber', 'updatedBy', 'updatedAt'])
+        );
+      allow delete: if false;
+    }
+
+    // 2. users
+    match /users/{userId} {
+      allow get: if isValidId(userId) && isSignedIn() && (request.auth.uid == userId || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isValidId(userId) && isSignedIn() &&
+        isValidUser(incoming()) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time && (
+          isAdmin() || (
+            request.auth.uid == userId &&
+            incoming().uid == request.auth.uid &&
+            incoming().role == 'staff' &&
+            incoming().active == false
+          )
+        );
+      allow update: if isValidId(userId) && isAdmin() &&
+        isValidUser(incoming()) &&
+        incoming().uid == existing().uid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time;
+      allow delete: if false;
+    }
+
+    // 3. roles
+    match /roles/{roleId} {
+      allow get: if isValidId(roleId) && isStaff();
+      allow list: if isStaff();
+      allow create: if isValidId(roleId) && isAdmin() &&
+        isValidRole(incoming()) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isValidId(roleId) && isAdmin() &&
+        isValidRole(incoming()) &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time;
+      allow delete: if isValidId(roleId) && isAdmin();
+    }
+
+    // 4. categories
+    match /categories/{categoryId} {
+      allow get: if isValidId(categoryId) && isStaff();
+      allow list: if isStaff();
+      allow create: if isValidId(categoryId) && isStaff() &&
+        isValidCategory(incoming()) &&
+        incoming().createdBy == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isValidId(categoryId) && isAdmin() &&
+        isValidCategory(incoming()) &&
+        incoming().createdBy == existing().createdBy &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time;
+      allow delete: if isValidId(categoryId) && isAdmin();
+    }
+
+    // 5. products
+    match /products/{productId} {
+      allow get: if isValidId(productId) && isStaff();
+      allow list: if isStaff();
+      allow create: if isValidId(productId) && isAdmin() &&
+        isValidProduct(incoming()) &&
+        incoming().createdBy == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isValidId(productId) && isStaff() &&
+        isValidProduct(incoming()) &&
+        incoming().createdBy == existing().createdBy &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time && (
+          isAdmin() ||
+          incoming().diff(existing()).affectedKeys().hasOnly(['soldQty', 'salesReturnedQty', 'currentStock', 'updatedAt'])
+        );
+      allow delete: if isValidId(productId) && isAdmin();
+    }
+
+    // 6. customers
+    match /customers/{customerId} {
+      allow get: if isValidId(customerId) && isStaff();
+      allow list: if isStaff();
+      allow create: if isValidId(customerId) && isStaff() &&
+        isValidCustomer(incoming()) &&
+        incoming().createdBy == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isValidId(customerId) && isStaff() &&
+        isValidCustomer(incoming()) &&
+        incoming().createdBy == existing().createdBy &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time && (
+          isAdmin() ||
+          incoming().diff(existing()).affectedKeys().hasOnly(['totalPurchases', 'pendingBalance', 'updatedAt'])
+        );
+      allow delete: if isValidId(customerId) && isAdmin();
+    }
+
+    // 7. suppliers
+    match /suppliers/{supplierId} {
+      allow get: if isValidId(supplierId) && isStaff();
+      allow list: if isStaff();
+      allow create: if isValidId(supplierId) && isAdmin() &&
+        isValidSupplier(incoming()) &&
+        incoming().createdBy == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isValidId(supplierId) && isAdmin() &&
+        isValidSupplier(incoming()) &&
+        incoming().createdBy == existing().createdBy &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time;
+      allow delete: if isValidId(supplierId) && isAdmin();
+    }
+
+    // 8. purchases
+    match /purchases/{purchaseId} {
+      allow get: if isValidId(purchaseId) && isStaff();
+      allow list: if isStaff();
+      allow create: if isValidId(purchaseId) && isAdmin() &&
+        isValidPurchase(incoming()) &&
+        incoming().createdBy == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isValidId(purchaseId) && isAdmin() &&
+        isValidPurchase(incoming()) &&
+        incoming().createdBy == existing().createdBy &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time && (
+          incoming().diff(existing()).affectedKeys().hasOnly(['paidAmount', 'balanceAmount', 'paymentStatus', 'updatedAt']) ||
+          (existing().status == 'active' && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'notes', 'updatedAt']))
+        );
+      allow delete: if false;
+    }
+
+    // 9. purchase_items
+    match /purchase_items/{itemId} {
+      allow get: if isValidId(itemId) && isStaff();
+      allow list: if isStaff();
+      allow create: if isValidId(itemId) && isAdmin() &&
+        isValidPurchaseItem(incoming()) &&
+        incoming().createdBy == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        existsAfter(/databases/$(database)/documents/purchases/$(incoming().purchaseId));
+      allow update: if false;
+      allow delete: if false;
+    }
+
+    // 10. sales
+    match /sales/{saleId} {
+      allow get: if isValidId(saleId) && isStaff();
+      allow list: if isStaff();
+      allow create: if isValidId(saleId) && isStaff() &&
+        isValidSale(incoming()) &&
+        incoming().createdBy == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isValidId(saleId) && isStaff() &&
+        isValidSale(incoming()) &&
+        incoming().createdBy == existing().createdBy &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time && (
+          (existing().status == 'active' && incoming().diff(existing()).affectedKeys().hasOnly(['paidAmount', 'balanceAmount', 'paymentStatus', 'updatedAt'])) ||
+          (isAdmin() && existing().status == 'active' && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'cancelReason', 'updatedAt']))
+        );
+      allow delete: if false;
+    }
+
+    // 11. sale_items
+    match /sale_items/{itemId} {
+      allow get: if isValidId(itemId) && isStaff();
+      allow list: if isStaff();
+      allow create: if isValidId(itemId) && isStaff() &&
+        isValidSaleItem(incoming()) &&
+        incoming().createdBy == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        existsAfter(/databases/$(database)/documents/sales/$(incoming().saleId));
+      allow update: if false;
+      allow delete: if false;
+    }
+
+    // 12. stock_movements (Immutable Ledger)
+    match /stock_movements/{movementId} {
+      allow get: if isValidId(movementId) && isStaff();
+      allow list: if isStaff();
+      allow create: if isValidId(movementId) && isStaff() &&
+        isValidStockMovement(incoming()) &&
+        incoming().createdBy == request.auth.uid &&
+        incoming().createdAt == request.time;
+      allow update: if false;
+      allow delete: if false;
+    }
+
+    // 13. payments
+    match /payments/{paymentId} {
+      allow get: if isValidId(paymentId) && isStaff();
+      allow list: if isStaff();
+      allow create: if isValidId(paymentId) && isStaff() &&
+        isValidPayment(incoming()) &&
+        incoming().createdBy == request.auth.uid &&
+        incoming().createdAt == request.time;
+      allow update: if false;
+      allow delete: if false;
+    }
+
+    // 14. returns
+    match /returns/{returnId} {
+      allow get: if isValidId(returnId) && isStaff();
+      allow list: if isStaff();
+      allow create: if isValidId(returnId) && isStaff() &&
+        isValidReturn(incoming()) &&
+        incoming().createdBy == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        (isAdmin() || incoming().returnType == 'sales_return');
+      allow update: if false;
+      allow delete: if false;
+    }
+
+    // 15. expenses
+    match /expenses/{expenseId} {
+      allow get: if isValidId(expenseId) && isStaff();
+      allow list: if isStaff();
+      allow create: if isValidId(expenseId) && isAdmin() &&
+        isValidExpense(incoming()) &&
+        incoming().createdBy == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isValidId(expenseId) && isAdmin() &&
+        isValidExpense(incoming()) &&
+        incoming().createdBy == existing().createdBy &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time;
+      allow delete: if isValidId(expenseId) && isAdmin();
+    }
+
+    // 16. credit_notes
+    match /credit_notes/{noteId} {
+      allow get: if isValidId(noteId) && isStaff();
+      allow list: if isStaff();
+      allow create: if isValidId(noteId) && isStaff() &&
+        isValidCreditNote(incoming()) &&
+        incoming().createdBy == request.auth.uid &&
+        incoming().createdAt == request.time;
+      allow update: if false;
+      allow delete: if false;
+    }
+
+    // 17. debit_notes
+    match /debit_notes/{noteId} {
+      allow get: if isValidId(noteId) && isStaff();
+      allow list: if isStaff();
+      allow create: if isValidId(noteId) && isAdmin() &&
+        isValidDebitNote(incoming()) &&
+        incoming().createdBy == request.auth.uid &&
+        incoming().createdAt == request.time;
+      allow update: if false;
+      allow delete: if false;
+    }
+
+    // 18. audit_logs (Immutable Trail)
+    match /audit_logs/{logId} {
+      allow get: if isValidId(logId) && isAdmin();
+      allow list: if isAdmin();
+      allow create: if isValidId(logId) && isStaff() &&
+        isValidAuditLog(incoming()) &&
+        incoming().actorUid == request.auth.uid &&
+        incoming().createdAt == request.time;
+      allow update: if false;
+      allow delete: if false;
+    }
+  }
+}
